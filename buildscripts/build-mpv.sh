@@ -28,7 +28,7 @@ build_for_arch() {
         -Djavascript=enabled \
         -Dlcms2=enabled \
         -Dvulkan=enabled \
-        -Dgl=enabled \
+        -Dgl=disabled \
         -Dzimg=enabled \
         -Dlibbluray=enabled \
         -Dlibarchive=enabled \

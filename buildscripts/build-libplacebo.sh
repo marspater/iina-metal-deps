@@ -11,8 +11,9 @@ if [ -n "${COMMIT}" ]; then
 else
   SRC_DIR="${SRC_DIR}-${VERSION}"
 fi
-# Use a recursive clone so the glad2 submodule (needed for OpenGL) is included.
-# A tarball from GitLab /-/archive/ does not bundle submodules.
+# Use a recursive clone so the checked-out tree is complete: a tarball from
+# GitLab /-/archive/ does not bundle submodules, and meson reports the missing
+# ones. OpenGL is off here, so the glad2 submodule is not used by the build.
 clone_source() {
     if [ -d "$SRC_DIR" ]; then
       if [ -n "${COMMIT}" ]; then
@@ -45,7 +46,7 @@ build_for_arch() {
 
     meson_setup "$build_dir" "$SRC_DIR" "$arch" \
         -Dvulkan=enabled \
-        -Dopengl=enabled \
+        -Dopengl=disabled \
         -Dd3d11=disabled \
         -Ddemos=false \
         -Dtests=false \
