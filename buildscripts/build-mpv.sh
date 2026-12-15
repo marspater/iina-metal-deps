@@ -27,7 +27,7 @@ build_for_arch() {
         -Dlua=luajit \
         -Djavascript=enabled \
         -Dlcms2=enabled \
-        -Dvulkan=disabled \
+        -Dvulkan=enabled \
         -Dgl=enabled \
         -Dzimg=enabled \
         -Dlibbluray=enabled \

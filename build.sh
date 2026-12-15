@@ -3,7 +3,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 ROOT_DIR="$(pwd)"
-ARCHS="arm64 x86_64"
+ARCHS="arm64"
 SOURCES_DIR="${ROOT_DIR}/sources"
 BUILD_DIR="${ROOT_DIR}/build"
 INSTALL_DIR="${ROOT_DIR}/install"
@@ -11,7 +11,7 @@ INSTALL_DIR="${ROOT_DIR}/install"
 # ---------------------------------------------------------------------------
 # Argument parsing
 # ---------------------------------------------------------------------------
-ARCH_FILTER="${1:-all}"  # "all", "arm64", or "x86_64"
+ARCH_FILTER="${1:-arm64}"  # "arm64", "x86_64", or "all" for both
 [ $# -gt 0 ] && shift    # guarded: bare `shift` returns non-zero and trips `set -e`
 PACKAGE_FILTER="$*"     # optional: one or more package names (e.g. "ffmpeg mpv")
 
@@ -20,9 +20,10 @@ if [ "$ARCH_FILTER" != "all" ] && [ "$ARCH_FILTER" != "arm64" ] && [ "$ARCH_FILT
     exit 1
 fi
 
-if [ "$ARCH_FILTER" != "all" ]; then
-    ARCHS="$ARCH_FILTER"
-fi
+case "$ARCH_FILTER" in
+    arm64|x86_64) ARCHS="$ARCH_FILTER" ;;
+    all)          ARCHS="arm64 x86_64" ;;
+esac
 
 # Export so child build-*.sh inherit the filtered list, not common.sh's default.
 export ARCHS
@@ -112,6 +113,9 @@ run buildscripts/build-openssl.sh          # TLS backend for FFmpeg (https, incl
 run buildscripts/build-libbs2b.sh          # binaural audio filter
 run buildscripts/build-libsoxr.sh          # high-quality resampling
 run buildscripts/build-shaderc.sh          # Shader compiler used by libplacebo
+run buildscripts/build-vulkan-headers.sh   # Vulkan API headers and vk.xml
+run buildscripts/build-vulkan-loader.sh    # Vulkan loader, links against the headers
+run buildscripts/build-libdovi.sh          # Dolby Vision RPU parsing, used by libplacebo
 
 ## encoders
 run buildscripts/build-jpeg-turbo.sh       # provides libjpeg, used by mpv to encode jpeg screenshots
@@ -135,7 +139,9 @@ run buildscripts/build-libssh.sh           # SSH/SFTP client for FFmpeg's sftp:/
 
 # --- Layer 3: Core media libraries ---
 run buildscripts/build-libbluray.sh        # depends on fontconfig, freetype, libudfread
-run buildscripts/build-libplacebo.sh       # depends on little-cms2, shaderc
+run buildscripts/build-spirv-tools.sh      # SPIR-V parser and validation library Mesa links while building the driver
+run buildscripts/build-kosmickrisp.sh      # Mesa's Vulkan driver for Metal, the only driver that ships
+run buildscripts/build-libplacebo.sh       # depends on little-cms2, shaderc, libdovi, Vulkan headers
 run buildscripts/build-libass.sh           # depends on freetype, fribidi, harfbuzz, fontconfig, libunibreak
 run buildscripts/build-ffmpeg.sh           # depends on all Layer 1+2 libs above
 

@@ -44,14 +44,16 @@ build_for_arch() {
     setup_arch_env "$arch"
 
     meson_setup "$build_dir" "$SRC_DIR" "$arch" \
-        -Dvulkan=disabled \
+        -Dvulkan=enabled \
         -Dopengl=enabled \
         -Dd3d11=disabled \
         -Ddemos=false \
         -Dtests=false \
         -Dshaderc=enabled \
         -Dglslang=disabled \
-        -Dlcms=enabled
+        -Dlcms=enabled \
+        -Ddovi=enabled \
+        -Dlibdovi=enabled
 
     ninja -C "$build_dir" -j"$JOBS"
     ninja -C "$build_dir" install

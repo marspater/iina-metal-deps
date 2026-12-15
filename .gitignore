@@ -2,6 +2,7 @@ sources/
 build/
 install/
 output/
+drop/
 *.tar.gz
 *.tar.xz
 *.tar.bz2

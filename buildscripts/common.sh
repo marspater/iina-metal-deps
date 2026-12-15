@@ -129,6 +129,24 @@ apply_patches() {
 }
 
 # ---------------------------------------------------------------------------
+# Source cloning
+# ---------------------------------------------------------------------------
+
+# clone_at_tag <dest-dir> <repo-url> <tag> <label>
+# Shallow-clones repo-url at tag into dest-dir, skipping if it is already there.
+clone_at_tag() {
+    local dest="$1" repo="$2" tag="$3" label="$4"
+    if [ -d "${dest}/.git" ]; then
+        log_step "Already cloned: ${label}"
+        return 0
+    fi
+    log_step "Cloning: ${label}"
+    rm -rf "$dest"
+    mkdir -p "$(dirname "$dest")"
+    git clone --depth 1 --branch "$tag" "$repo" "$dest"
+}
+
+# ---------------------------------------------------------------------------
 # Path helpers
 # ---------------------------------------------------------------------------
 
@@ -228,7 +246,7 @@ meson_setup() {
     local _cflags="${CFLAGS:-}" _cxxflags="${CXXFLAGS:-}" _ldflags="${LDFLAGS:-}"
     unset CFLAGS CXXFLAGS OBJCFLAGS LDFLAGS
 
-    PKG_CONFIG_PATH="${prefix}/lib/pkgconfig" \
+    PKG_CONFIG_PATH="${prefix}/lib/pkgconfig${PKG_CONFIG_PATH:+:${PKG_CONFIG_PATH}}" \
     meson setup "$build_dir" "$src_dir" \
         "$machine_flag" \
         --prefix="$prefix" \
