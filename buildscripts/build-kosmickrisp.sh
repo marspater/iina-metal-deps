@@ -97,8 +97,9 @@ build_for_arch() {
 
     # KosmicKrisp only, per Mesa's own macOS instructions: no GL, no gallium, no
     # X11 backend, no zstd. vulkan-drivers pins the build to the one driver this
-    # project ships. spirv-tools is disabled on purpose: Mesa only uses it to dump
-    # SPIR-V, and keeping it out is what stops Homebrew's copy being linked in.
+    # project ships. spirv-tools is on because KosmicKrisp's CLC path refuses to
+    # configure without it; it resolves to the static copy built into the prefix,
+    # never Homebrew's dylib, because pkg-config searches the prefix only.
     meson_setup "$build_dir" "$SRC_DIR" "$arch" \
         -Dplatforms=macos \
         -Dvulkan-drivers=kosmickrisp \
