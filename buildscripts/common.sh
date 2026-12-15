@@ -13,6 +13,13 @@ export OUTPUT_DIR="${ROOT_DIR}/output"
 export MACOS_SDK="$(xcrun --show-sdk-path)"
 JOBS=$(sysctl -n hw.ncpu)
 
+# ccache is opt-in: USE_CCACHE=1 puts it in front of the compiler, and a cache
+# miss compiles exactly as before. It stays off by default so a plain build is
+# the stock compiler invocation, with the compiler path the build system records.
+if [ "${USE_CCACHE:-0}" = "1" ] && command -v ccache >/dev/null 2>&1; then
+    export CCACHE_ENABLED=1
+fi
+
 if [ -z "${LIBOGG_VERSION:-}" ]; then
     source "${_COMMON_DIR}/../versions.env"
 fi
@@ -187,6 +194,11 @@ setup_arch_env() {
     export CXXFLAGS="${base_flags} -O2"
     export OBJCFLAGS="${base_flags} -O2"
     export LDFLAGS="${base_flags}"
+    if [ -n "${CCACHE_ENABLED:-}" ]; then
+        export CC="ccache clang" CXX="ccache clang++" OBJC="ccache clang"
+    else
+        export CC="clang" CXX="clang++" OBJC="clang"
+    fi
     export PKG_CONFIG_PATH="${prefix}/lib/pkgconfig"
     export PKG_CONFIG_LIBDIR="${prefix}/lib/pkgconfig"
     export HOST_TRIPLE="$(get_host_triple "$arch")"
@@ -210,10 +222,18 @@ generate_meson_machine_file() {
     esac
 
     local machine_file="${BUILD_DIR}/meson-${arch}-darwin.ini"
+    # Meson takes a compiler as a list of the launcher and the binary.
+    local cc_spec="'clang'" cxx_spec="'clang++'"
+    if [ -n "${CCACHE_ENABLED:-}" ]; then
+        cc_spec="['ccache', 'clang']"
+        cxx_spec="['ccache', 'clang++']"
+    fi
     mkdir -p "$BUILD_DIR"
-    sed -e "s/@ARCH@/${arch}/g" \
-        -e "s/@CPU_FAMILY@/${cpu_family}/g" \
-        -e "s/@MACOSX_DEPLOYMENT_TARGET@/${MACOSX_DEPLOYMENT_TARGET}/g" \
+    sed -e "s|@ARCH@|${arch}|g" \
+        -e "s|@CPU_FAMILY@|${cpu_family}|g" \
+        -e "s|@MACOSX_DEPLOYMENT_TARGET@|${MACOSX_DEPLOYMENT_TARGET}|g" \
+        -e "s|@CC@|${cc_spec}|g" \
+        -e "s|@CXX@|${cxx_spec}|g" \
         "${ROOT_DIR}/extra/meson-darwin.ini.in" > "$machine_file"
     echo "$machine_file"
 }

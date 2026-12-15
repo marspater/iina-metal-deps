@@ -1,13 +1,14 @@
 # Meson machine file template for macOS.
-# meson_setup() in buildscripts/common.sh fills in the @...@ placeholders and
+# meson_setup() in buildscripts/common.sh fills in the @...@ placeholders (the
+# compiler entries become ['ccache', 'clang'] when ccache is installed) and
 # writes the result to build/meson-<arch>-darwin.ini. It is passed as
 # --native-file when building for the host arch, or --cross-file otherwise.
 
 [binaries]
-c         = 'clang'
-cpp       = 'clang++'
-objc      = 'clang'
-objcpp    = 'clang++'
+c         = @CC@
+cpp       = @CXX@
+objc      = @CC@
+objcpp    = @CXX@
 ar        = 'ar'
 strip     = 'strip'
 pkg-config = 'pkg-config'
