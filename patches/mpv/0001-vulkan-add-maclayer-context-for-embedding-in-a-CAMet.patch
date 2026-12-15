@@ -1,0 +1,381 @@
+From e442b92c7a123279ee8b31e3cc629efd5dd0e937 Mon Sep 17 00:00:00 2001
+From: marspater <71151573+marspater@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 00:45:08 +0100
+Subject: [PATCH] vulkan: add maclayer context for embedding in a CAMetalLayer
+
+Add a Vulkan context that renders into a CAMetalLayer owned by the
+embedding application, passed through --wid. Unlike macvk it creates no
+window and needs neither Cocoa nor Swift.
+
+The application owns the layer geometry: it sets bounds and contentsScale
+on its main thread. An observer picks the changes up on that thread and
+hands the pixel size and scale to the VO thread as one atomic value, so
+Core Animation state is never read off the main thread, and resizing
+works while paused. The hidpi scale is answered from the same value.
+---
+ DOCS/man/options.rst                |   5 +
+ meson.build                         |   5 +
+ video/out/gpu/context.c             |   4 +
+ video/out/vulkan/context_maclayer.m | 296 ++++++++++++++++++++++++++++
+ 4 files changed, 310 insertions(+)
+ create mode 100644 video/out/vulkan/context_maclayer.m
+
+diff --git a/DOCS/man/options.rst b/DOCS/man/options.rst
+index f634a7a3a0..5671000d07 100644
+--- a/DOCS/man/options.rst
++++ b/DOCS/man/options.rst
+@@ -7351,6 +7351,11 @@ them.
+         Android/EGL. Requires ``--wid`` be set to an ``android.view.Surface``.
+     macvk
+         Vulkan on macOS with a metal surface through a translation layer (experimental)
++    maclayer
++        Vulkan on macOS, rendering into a ``CAMetalLayer`` owned by the
++        embedding application. Requires ``--wid`` be set to a pointer to that
++        layer. The application keeps the layer alive and sets its ``bounds``
++        and ``contentsScale`` on the main thread; mpv follows both.
+ 
+     This is an object settings list option. See `List Options`_ for details.
+ 
+diff --git a/meson.build b/meson.build
+index 656d156d0a..a5eb0b3233 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1366,6 +1366,11 @@ if features['vulkan'] and features['android']
+     sources += files('video/out/vulkan/context_android.c')
+ endif
+ 
++if features['vulkan'] and features['darwin']
++    dependencies += dependency('appleframeworks', modules: ['Foundation', 'QuartzCore'])
++    sources += files('video/out/vulkan/context_maclayer.m')
++endif
++
+ if features['vulkan'] and features['wayland']
+     sources += files('video/out/vulkan/context_wayland.c')
+ endif
+diff --git a/video/out/gpu/context.c b/video/out/gpu/context.c
+index 60c0641a70..92869f27a4 100644
+--- a/video/out/gpu/context.c
++++ b/video/out/gpu/context.c
+@@ -50,6 +50,7 @@ extern const struct ra_ctx_fns ra_ctx_vulkan_xlib;
+ extern const struct ra_ctx_fns ra_ctx_vulkan_android;
+ extern const struct ra_ctx_fns ra_ctx_vulkan_display;
+ extern const struct ra_ctx_fns ra_ctx_vulkan_mac;
++extern const struct ra_ctx_fns ra_ctx_vulkan_maclayer;
+ 
+ /* Direct3D 11 */
+ extern const struct ra_ctx_fns ra_ctx_d3d11;
+@@ -96,6 +97,9 @@ static const struct ra_ctx_fns *const contexts[] = {
+ #if HAVE_COCOA && HAVE_SWIFT
+     &ra_ctx_vulkan_mac,
+ #endif
++#if HAVE_DARWIN
++    &ra_ctx_vulkan_maclayer,
++#endif
+ #endif
+ 
+ // OpenGL contexts:
+diff --git a/video/out/vulkan/context_maclayer.m b/video/out/vulkan/context_maclayer.m
+new file mode 100644
+index 0000000000..0e2b4b6f4a
+--- /dev/null
++++ b/video/out/vulkan/context_maclayer.m
+@@ -0,0 +1,296 @@
++/*
++ * This file is part of mpv.
++ *
++ * mpv is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * mpv is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with mpv.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++#import <Foundation/Foundation.h>
++#import <QuartzCore/QuartzCore.h>
++
++#include <stdatomic.h>
++
++#include "osdep/threads.h"
++#include "video/out/gpu/context.h"
++
++#include "common.h"
++#include "context.h"
++#include "utils.h"
++
++#include <vulkan/vulkan_metal.h>
++
++/*
++ * Vulkan context for embedding: renders into a CAMetalLayer owned by the host
++ * application, passed as an unretained pointer through --wid.
++ *
++ * The host owns the layer's geometry and sets bounds and contentsScale on its
++ * main thread. Core Animation geometry must not be read from the VO thread,
++ * so an observer picks up changes on the thread that makes them and publishes
++ * the size in pixels and the scale as a single atomic value, then wakes the VO
++ * thread, which applies it on the next VOCTRL_CHECK_EVENTS.
++ */
++
++// Layer geometry packed into one word: width and height in pixels (24 bits
++// each) and the backing scale as 8.8 fixed point. 0 means not known yet.
++#define GEOMETRY_DIM_BITS 24
++#define GEOMETRY_DIM_MAX ((1u << GEOMETRY_DIM_BITS) - 1)
++#define GEOMETRY_SCALE_ONE 256.0
++
++static uint64_t geometry_pack(CGSize points, CGFloat scale)
++{
++    if (!(scale > 0) || !(points.width > 0) || !(points.height > 0))
++        return 0;
++    double w = round(points.width * scale);
++    double h = round(points.height * scale);
++    double s = round(scale * GEOMETRY_SCALE_ONE);
++    if (w < 1 || h < 1 || s < 1)
++        return 0;
++    return (uint64_t)MPMIN(w, GEOMETRY_DIM_MAX) |
++           (uint64_t)MPMIN(h, GEOMETRY_DIM_MAX) << GEOMETRY_DIM_BITS |
++           (uint64_t)MPMIN(s, UINT16_MAX) << (2 * GEOMETRY_DIM_BITS);
++}
++
++static int geometry_width(uint64_t g)
++{
++    return g & GEOMETRY_DIM_MAX;
++}
++
++static int geometry_height(uint64_t g)
++{
++    return (g >> GEOMETRY_DIM_BITS) & GEOMETRY_DIM_MAX;
++}
++
++static double geometry_scale(uint64_t g)
++{
++    return (g >> (2 * GEOMETRY_DIM_BITS)) / GEOMETRY_SCALE_ONE;
++}
++
++@interface MPLayerGeometryObserver : NSObject {
++@public
++    _Atomic uint64_t geometry;
++    mp_mutex lock;
++    struct vo *vo; // protected by lock; NULL once the context is gone
++}
++@end
++
++@implementation MPLayerGeometryObserver
++
++- (instancetype)initWithVo:(struct vo *)aVo
++{
++    if ((self = [super init])) {
++        mp_mutex_init(&lock);
++        vo = aVo;
++    }
++    return self;
++}
++
++- (void)dealloc
++{
++    mp_mutex_destroy(&lock);
++    [super dealloc];
++}
++
++- (void)observeValueForKeyPath:(NSString *)keyPath
++                      ofObject:(id)object
++                        change:(NSDictionary *)change
++                       context:(void *)context
++{
++    // Runs on the thread that changed the layer, which is the host's main
++    // thread, so reading the geometry here is safe.
++    CALayer *layer = object;
++    atomic_store(&geometry, geometry_pack(layer.bounds.size, layer.contentsScale));
++
++    mp_mutex_lock(&lock);
++    if (vo)
++        vo_wakeup(vo);
++    mp_mutex_unlock(&lock);
++}
++
++@end
++
++struct priv {
++    struct mpvk_ctx vk;
++    CAMetalLayer *layer;
++    MPLayerGeometryObserver *observer;
++    uint64_t geometry; // last value applied on the VO thread
++};
++
++static void maclayer_uninit(struct ra_ctx *ctx)
++{
++    struct priv *p = ctx->priv;
++
++    ra_vk_ctx_uninit(ctx);
++    mpvk_uninit(&p->vk);
++
++    if (p->observer) {
++        MPLayerGeometryObserver *observer = p->observer;
++        CAMetalLayer *layer = p->layer;
++
++        mp_mutex_lock(&observer->lock);
++        observer->vo = NULL;
++        mp_mutex_unlock(&observer->lock);
++
++        // Queued behind the block that added the observer. The block keeps
++        // the layer and the observer alive until it has run.
++        dispatch_async(dispatch_get_main_queue(), ^{
++            [layer removeObserver:observer forKeyPath:@"bounds"];
++            [layer removeObserver:observer forKeyPath:@"contentsScale"];
++        });
++        [observer release];
++        p->observer = nil;
++    }
++
++    [p->layer release];
++    p->layer = nil;
++}
++
++static bool maclayer_check_visible(struct ra_ctx *ctx)
++{
++    struct priv *p = ctx->priv;
++    // Nothing can be drawn until the first geometry has been handed over.
++    return p->geometry != 0;
++}
++
++static int maclayer_color_depth(struct ra_ctx *ctx)
++{
++    return 0;
++}
++
++// Apply the most recent geometry published by the observer.
++static void update_geometry(struct ra_ctx *ctx, int *events)
++{
++    struct priv *p = ctx->priv;
++
++    uint64_t geometry = atomic_load(&p->observer->geometry);
++    if (!geometry || geometry == p->geometry)
++        return;
++
++    int w = geometry_width(geometry);
++    int h = geometry_height(geometry);
++    bool resized = w != geometry_width(p->geometry) ||
++                   h != geometry_height(p->geometry);
++    bool rescaled = geometry_scale(geometry) != geometry_scale(p->geometry);
++    p->geometry = geometry;
++
++    if (resized) {
++        ra_vk_ctx_resize(ctx, w, h);
++        *events |= VO_EVENT_RESIZE;
++    }
++    if (rescaled)
++        *events |= VO_EVENT_DPI;
++}
++
++static bool maclayer_init(struct ra_ctx *ctx)
++{
++    struct priv *p = ctx->priv = talloc_zero(ctx, struct priv);
++    struct mpvk_ctx *vk = &p->vk;
++    int msgl = ctx->opts.probing ? MSGL_V : MSGL_ERR;
++
++    int64_t wid = ctx->vo->opts->WinID;
++    if (wid == 0 || wid == -1) {
++        MP_MSG(ctx, msgl, "maclayer requires --wid to be set to a CAMetalLayer.\n");
++        goto error;
++    }
++
++    id object = (id)(intptr_t)wid;
++    if (![object isKindOfClass:[CAMetalLayer class]]) {
++        MP_MSG(ctx, msgl, "--wid does not point to a CAMetalLayer.\n");
++        goto error;
++    }
++    p->layer = [(CAMetalLayer *)object retain];
++
++    // Registering with the initial option publishes the current geometry
++    // from the main thread without this thread having to wait for it. Done
++    // first, so that the geometry is normally there once the device is up.
++    p->observer = [[MPLayerGeometryObserver alloc] initWithVo:ctx->vo];
++    MPLayerGeometryObserver *observer = p->observer;
++    CAMetalLayer *layer = p->layer;
++    dispatch_async(dispatch_get_main_queue(), ^{
++        NSKeyValueObservingOptions options = NSKeyValueObservingOptionInitial;
++        [layer addObserver:observer forKeyPath:@"bounds" options:options context:NULL];
++        [layer addObserver:observer forKeyPath:@"contentsScale" options:options context:NULL];
++    });
++
++    if (!mpvk_init(vk, ctx, VK_EXT_METAL_SURFACE_EXTENSION_NAME))
++        goto error;
++
++    VkMetalSurfaceCreateInfoEXT info = {
++        .sType = VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT,
++        .pLayer = p->layer,
++    };
++
++    struct ra_ctx_params params = {
++        .check_visible = maclayer_check_visible,
++        .color_depth = maclayer_color_depth,
++    };
++
++    VkInstance inst = vk->vkinst->instance;
++    VkResult res = vkCreateMetalSurfaceEXT(inst, &info, NULL, &vk->surface);
++    if (res != VK_SUCCESS) {
++        MP_MSG(ctx, msgl, "Failed creating metal surface\n");
++        goto error;
++    }
++
++    if (!ra_vk_ctx_init(ctx, vk, params, VK_PRESENT_MODE_FIFO_KHR))
++        goto error;
++
++    return true;
++
++error:
++    maclayer_uninit(ctx);
++    return false;
++}
++
++static bool maclayer_reconfig(struct ra_ctx *ctx)
++{
++    struct priv *p = ctx->priv;
++
++    int events = 0;
++    update_geometry(ctx, &events);
++
++    // The size is the layer's, never the video's: assert it again, since
++    // the VO resets its dimensions on every reconfig.
++    if (p->geometry) {
++        ra_vk_ctx_resize(ctx, geometry_width(p->geometry),
++                         geometry_height(p->geometry));
++    }
++    return true;
++}
++
++static int maclayer_control(struct ra_ctx *ctx, int *events, int request, void *arg)
++{
++    struct priv *p = ctx->priv;
++
++    switch (request) {
++    case VOCTRL_CHECK_EVENTS:
++        update_geometry(ctx, events);
++        return VO_TRUE;
++    case VOCTRL_GET_HIDPI_SCALE:
++        if (!p->geometry)
++            return VO_NOTAVAIL;
++        *(double *)arg = geometry_scale(p->geometry);
++        return VO_TRUE;
++    }
++
++    return VO_NOTIMPL;
++}
++
++const struct ra_ctx_fns ra_ctx_vulkan_maclayer = {
++    .type           = "vulkan",
++    .name           = "maclayer",
++    .description    = "macOS/Vulkan (embedded, application-provided CAMetalLayer)",
++    .reconfig       = maclayer_reconfig,
++    .control        = maclayer_control,
++    .init           = maclayer_init,
++    .uninit         = maclayer_uninit,
++};
+-- 
+2.56.1
+
