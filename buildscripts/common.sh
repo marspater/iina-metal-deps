@@ -148,9 +148,11 @@ clone_at_tag() {
         return 0
     fi
     log_step "Cloning: ${label}"
-    rm -rf "$dest"
+    # Renamed once complete, so an interrupted clone is not taken for a finished one.
+    rm -rf "$dest" "${dest}.partial"
     mkdir -p "$(dirname "$dest")"
-    git clone --depth 1 --branch "$tag" "$repo" "$dest"
+    git clone --depth 1 --branch "$tag" "$repo" "${dest}.partial"
+    mv "${dest}.partial" "$dest"
 }
 
 # ---------------------------------------------------------------------------

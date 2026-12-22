@@ -30,10 +30,13 @@ clone_source() {
       CHECKOUT="--branch v${VERSION}"
       log_step "Cloning: ${DEP_NAME} v${VERSION}"
     fi
+    # Renamed once complete, so an interrupted clone is not taken for a finished one.
+    rm -rf "${SRC_DIR}.partial"
     git clone --recurse-submodules --depth 1 \
         ${CHECKOUT} \
         "${LIBPLACEBO_REPO}" \
-        "$SRC_DIR"
+        "${SRC_DIR}.partial"
+    mv "${SRC_DIR}.partial" "$SRC_DIR"
 }
 
 build_for_arch() {
