@@ -13,12 +13,14 @@ clone_source() {
         return 0
     fi
     log_step "Cloning: ${DEP_NAME} v${VERSION}"
+    # Renamed once complete, so an interrupted clone is not taken for a finished one.
+    rm -rf "${SRC_DIR}.partial"
     git clone --recurse-submodules --depth 1 \
         --branch "v${VERSION}" \
         "${SHADERC_REPO}" \
-        "$SRC_DIR"
-    cd "$SRC_DIR"
-    ./utils/git-sync-deps
+        "${SRC_DIR}.partial"
+    (cd "${SRC_DIR}.partial" && ./utils/git-sync-deps)
+    mv "${SRC_DIR}.partial" "$SRC_DIR"
 }
 
 build_for_arch() {

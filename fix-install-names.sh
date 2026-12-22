@@ -33,8 +33,8 @@ _mark_seen() { printf '%s\n' "$1" >> "$_seen_file"; }
 _is_seen()   { grep -qFx "$1" "$_seen_file" 2>/dev/null; }
 
 # Maps soname (e.g. libavcodec.63.dylib) -> real file, read from each file's
-# own LC_ID_DYLIB rather than assuming a same-named symlink exists on disk —
-# CI-staged install dirs don't have the soname symlinks, only the real files.
+# own LC_ID_DYLIB. Only used where no file or symlink has the soname, as in
+# CI-staged install dirs, which carry only the real files.
 _build_soname_map() {
     : > "$_soname_map_file"
     local f id
@@ -48,7 +48,18 @@ _build_soname_map() {
     shopt -u nullglob
 }
 
-_lookup_soname() { awk -F'\t' -v k="$1" '$1==k{print $2; exit}' "$_soname_map_file"; }
+# The symlink comes first: `make install` points it at the newest build, while a
+# rebuild at another version leaves the old real file, with the same soname, beside it.
+_lookup_soname() {
+    if [ -e "$src_dir/$1" ]; then
+        echo "$src_dir/$1"
+        return
+    fi
+    awk -F'\t' -v k="$1" '$1==k{print $2; n++} END{exit n>1}' "$_soname_map_file" || {
+        echo "ERROR: more than one file in $src_dir is $1; remove the old one" >&2
+        return 1
+    }
+}
 
 _enqueue() {       # <key> <real_src_path>
     local key="$1" real="$2"

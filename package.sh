@@ -98,6 +98,20 @@ for lib in "$DROP_DIR"/lib/*.dylib; do
 done
 [ "$missing" -eq 0 ] || exit 1
 
+# libplacebo versions every entry point (_pl_log_create_418). A library built against another API
+# version loads, then crashes at its first call, so every _pl_* import must be an export of the
+# libplacebo in the drop.
+placebo_exports="$(nm -gU "${placebo[0]}" | awk '/ _pl_/{print $3}' | sort -u)"
+for lib in "$DROP_DIR"/lib/*.dylib; do
+    unresolved="$(comm -23 <(nm -u "$lib" | awk '/^_pl_/{print $1}' | sort -u) <(printf '%s\n' "$placebo_exports"))"
+    if [ -n "$unresolved" ]; then
+        echo "ERROR: $(basename "$lib") imports _pl_ symbols that $(basename "${placebo[0]}") does not export:" >&2
+        printf '%s\n' "$unresolved" | head -5 | sed 's/^/  /' >&2
+        missing=1
+    fi
+done
+[ "$missing" -eq 0 ] || exit 1
+
 # ── 2. the driver ─────────────────────────────────────────────────────────────
 driver_src="${INSTALL_DIR}/lib/${DRIVER_NAME}"
 if [ ! -f "$driver_src" ]; then
