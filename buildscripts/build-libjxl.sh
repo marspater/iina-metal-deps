@@ -12,10 +12,13 @@ clone_source() {
         return 0
     fi
     log_step "Cloning: ${DEP_NAME} v${VERSION}"
+    # Renamed once complete, so an interrupted clone is not taken for a finished one.
+    rm -rf "${SRC_DIR}.partial"
     git clone --recurse-submodules --depth 1 \
         --branch "v${VERSION}" \
         "${LIBJXL_REPO}" \
-        "$SRC_DIR"
+        "${SRC_DIR}.partial"
+    mv "${SRC_DIR}.partial" "$SRC_DIR"
 }
 
 build_for_arch() {
