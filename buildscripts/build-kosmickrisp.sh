@@ -28,6 +28,9 @@ setup_mesa_llvm() {
     export LLVM_PREFIX="$llvm_prefix"
     export LLVM_CONFIG="${llvm_prefix}/bin/llvm-config"
     export PATH="${llvm_prefix}/bin:${PATH}"
+    # This clang defaults to the Command Line Tools SDK. With Xcode's SDK in an include path as well, libc++ does not
+    # find its own headers.
+    export SDKROOT="$MACOS_SDK"
 
     local version
     version="$("$LLVM_CONFIG" --version)"

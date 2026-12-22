@@ -4,7 +4,7 @@ source "$(dirname "$0")/common.sh"
 
 DEP_NAME="libbluray"
 VERSION="${LIBBLURAY_VERSION}"
-TARBALL="${DEP_NAME}-${VERSION}.tar.xz"
+TARBALL="${DEP_NAME}-${VERSION}.tar.gz"
 SRC_DIR="${SOURCES_DIR}/${DEP_NAME}-${VERSION}"
 
 build_for_arch() {

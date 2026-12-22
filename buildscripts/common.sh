@@ -284,6 +284,7 @@ meson_setup() {
 # ---------------------------------------------------------------------------
 
 # cmake_configure <build_dir> <src_dir> <arch> [extra cmake args...]
+# The assembler is named because CMake drops "clang" from "ccache clang" for it.
 cmake_configure() {
     local build_dir="$1" src_dir="$2" arch="$3"
     shift 3
@@ -298,6 +299,7 @@ cmake_configure() {
         -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" \
         -DCMAKE_OSX_SYSROOT="$MACOS_SDK" \
         -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_ASM_COMPILER=clang \
         -DBUILD_SHARED_LIBS=ON \
         -DCMAKE_FIND_ROOT_PATH="${prefix};${MACOS_SDK}" \
         -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY \

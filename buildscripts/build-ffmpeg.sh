@@ -41,7 +41,6 @@ build_for_arch() {
         --disable-programs \
         --disable-doc \
         --disable-debug \
-        --disable-opengl \
         --disable-filter=coreimage \
         --disable-filter=coreimagesrc \
         --enable-network \
