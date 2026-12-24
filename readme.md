@@ -62,12 +62,16 @@ Finally, copy the headers used by IINA to `output/include/`:
 ./copy-headers.sh
 ```
 
+## The drop the app uses
+
+`package.sh` writes `drop/`. `archive-drop.sh` packs that folder for the app's CI, hashes it and prints the commands that publish it; it uploads nothing.
+
 ## Source & Cache
 
 The source code download point and version used for each library is defined in [`versions.env`](versions.env). There are 2 ways of acquiring source code:
 
 - Tarball download. Tarball URL, version, and SHA256 are required.
-- Git repo download. Repo URL and version tag are required. This is sometimes needed for acquiring submodules, which are typically missing in the tarballs (`libplacebo`).
+- Git repo download. Repo URL, version tag and the tag's commit are required. This is sometimes needed for acquiring submodules, which are typically missing in the tarballs (`libplacebo`). A tag can move, so `package.sh` refuses a clone in `sources/` that is not at the commit `versions.env` records; keep `sources/` until it has run.
 
 The downloaded source code is stored in `sources/`, and temporary build files are in `build/`; delete these folders if you want to remove the cache.
 

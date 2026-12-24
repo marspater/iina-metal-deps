@@ -25,6 +25,14 @@ case "$ARCH_FILTER" in
     all)          ARCHS="arm64 x86_64" ;;
 esac
 
+# A mistyped name would otherwise build nothing and exit 0.
+for _package in $PACKAGE_FILTER; do
+    grep -q "^run buildscripts/build-${_package}\.sh" "${ROOT_DIR}/build.sh" || {
+        echo "ERROR: unknown package: ${_package}" >&2
+        exit 1
+    }
+done
+
 # Export so child build-*.sh inherit the filtered list, not common.sh's default.
 export ARCHS
 
@@ -69,7 +77,7 @@ _RESET="\033[0m"
 if [ -n "$PACKAGE_FILTER" ]; then
     _PACKAGE_TOTAL=$(echo "$PACKAGE_FILTER" | wc -w | tr -d ' ')
 else
-    _PACKAGE_TOTAL=$(grep -c '^run buildscripts/build-' "$0")
+    _PACKAGE_TOTAL=$(grep -c '^run buildscripts/build-' "${ROOT_DIR}/build.sh")
 fi
 _PACKAGE_COUNT=0
 _START_TIME=$SECONDS
