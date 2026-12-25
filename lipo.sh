@@ -5,7 +5,7 @@
 #
 # Usage:
 #   lipo.sh [arm64_dir [x86_64_dir [out_dir]]]
-#   Defaults: arm64_dir = output/arm64   x86_64_dir = output/x86_64   out_dir = output/lib
+#   Defaults: arm64_dir = output/arm64   x86_64_dir = output/x86_64   out_dir = output/fat
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 

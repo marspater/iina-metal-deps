@@ -39,6 +39,25 @@ if [ ! -d "${INSTALL_DIR}/lib" ]; then
     exit 1
 fi
 
+# ── 0. git clones are at their recorded commits ───────────────────────────────
+for pin in \
+    "libdovi-${LIBDOVI_VERSION} ${LIBDOVI_COMMIT}" \
+    "libjxl-${LIBJXL_VERSION} ${LIBJXL_COMMIT}" \
+    "libplacebo-${LIBPLACEBO_COMMIT} ${LIBPLACEBO_COMMIT}" \
+    "mesa-${MESA_VERSION} ${MESA_COMMIT}" \
+    "shaderc-${SHADERC_VERSION} ${SHADERC_COMMIT}" \
+    "spirv-headers-${SPIRV_HEADERS_VERSION} ${SPIRV_HEADERS_COMMIT}" \
+    "spirv-tools-${SPIRV_TOOLS_VERSION} ${SPIRV_TOOLS_COMMIT}" \
+    "vulkan-headers-${VULKAN_HEADERS_VERSION} ${VULKAN_HEADERS_COMMIT}" \
+    "vulkan-loader-${VULKAN_LOADER_VERSION} ${VULKAN_LOADER_COMMIT}"; do
+    read -r tree commit <<< "$pin"
+    head="$(git -C "sources/${tree}" rev-parse HEAD 2>/dev/null)" || head="missing"
+    if [ "$head" != "$commit" ]; then
+        echo "ERROR: sources/${tree} is at ${head}, versions.env records ${commit}" >&2
+        exit 1
+    fi
+done
+
 # ── 1. libraries: install names and rpaths ────────────────────────────────────
 # Walks out from libmpv, copies every library it reaches to output/<arch> and
 # rewrites the install names to @rpath. The driver is not on that path (the
@@ -56,6 +75,27 @@ if [ ${#libs[@]} -eq 0 ]; then
     exit 1
 fi
 cp "${libs[@]}" "$DROP_DIR/lib/"
+
+# ── 2. the driver, before the link checks, so they cover it ───────────────────
+driver_src="${INSTALL_DIR}/lib/${DRIVER_NAME}"
+if [ ! -f "$driver_src" ]; then
+    echo "ERROR: ${driver_src} not found — run build-kosmickrisp.sh first" >&2
+    exit 1
+fi
+cp -p "$driver_src" "${DROP_DIR}/lib/${DRIVER_NAME}"
+install_name_tool -id "@rpath/${DRIVER_NAME}" "${DROP_DIR}/lib/${DRIVER_NAME}"
+
+# Drop any absolute rpath the Mesa build baked in; nothing outside the bundle
+# may be on the driver's search path.
+while IFS= read -r rpath; do
+    case "$rpath" in
+        @*) ;;
+        *) install_name_tool -delete_rpath "$rpath" "${DROP_DIR}/lib/${DRIVER_NAME}" 2>/dev/null || true
+           echo "  rpath  $rpath  (removed)"
+           ;;
+    esac
+done < <(otool -l "${DROP_DIR}/lib/${DRIVER_NAME}" \
+         | awk '/cmd LC_RPATH/{found=1} found && /path /{print $2; found=0}')
 
 # Every @rpath reference in the drop must resolve to a file that is also in the
 # drop, and the loader is named by the bundling contract.
@@ -111,27 +151,6 @@ for lib in "$DROP_DIR"/lib/*.dylib; do
     fi
 done
 [ "$missing" -eq 0 ] || exit 1
-
-# ── 2. the driver ─────────────────────────────────────────────────────────────
-driver_src="${INSTALL_DIR}/lib/${DRIVER_NAME}"
-if [ ! -f "$driver_src" ]; then
-    echo "ERROR: ${driver_src} not found — run build-kosmickrisp.sh first" >&2
-    exit 1
-fi
-cp -p "$driver_src" "${DROP_DIR}/lib/${DRIVER_NAME}"
-install_name_tool -id "@rpath/${DRIVER_NAME}" "${DROP_DIR}/lib/${DRIVER_NAME}"
-
-# Drop any absolute rpath the Mesa build baked in; nothing outside the bundle
-# may be on the driver's search path.
-while IFS= read -r rpath; do
-    case "$rpath" in
-        @*) ;;
-        *) install_name_tool -delete_rpath "$rpath" "${DROP_DIR}/lib/${DRIVER_NAME}" 2>/dev/null || true
-           echo "  rpath  $rpath  (removed)"
-           ;;
-    esac
-done < <(otool -l "${DROP_DIR}/lib/${DRIVER_NAME}" \
-         | awk '/cmd LC_RPATH/{found=1} found && /path /{print $2; found=0}')
 
 # ── 3. headers ────────────────────────────────────────────────────────────────
 ./copy-headers.sh "${INSTALL_DIR}/include" "${DROP_DIR}/include"
