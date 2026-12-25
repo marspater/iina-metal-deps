@@ -76,7 +76,7 @@ if [ ${#libs[@]} -eq 0 ]; then
 fi
 cp "${libs[@]}" "$DROP_DIR/lib/"
 
-# ── 2. the driver, before the link checks so that it is checked too ─────────────────────────────────────────────────────────────
+# ── 2. the driver, before the link checks, so they cover it ───────────────────
 driver_src="${INSTALL_DIR}/lib/${DRIVER_NAME}"
 if [ ! -f "$driver_src" ]; then
     echo "ERROR: ${driver_src} not found — run build-kosmickrisp.sh first" >&2
